@@ -25,10 +25,12 @@ from __future__ import annotations
 import argparse
 import configparser
 import fnmatch
+import hashlib
 import os
 import re
 import shutil
 import sys
+import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import defaultdict, deque
@@ -3338,13 +3340,47 @@ NOT_STAGED = re.compile(r"(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|c
                         r"Package\.swift|mix\.exs|build\.sbt|project\.clj|rebar\.config|[^/]*\.(py|js|mjs|cjs|ts|html?|rb|kts|gradle))$")
 
 
-def stage_scan_input(root: Path, raw: Path, paths) -> tuple[str, list[str]]:
-    """Copy the manifests and lockfiles, and nothing else, to raw/scan-input/ at their relative paths.
-    The osv-scanner CLI and MCP scan are pointed at this folder instead of the project (hard rule 0):
-    a scanner that never sees a source file can't send anything derived from one."""
-    stage = raw / "scan-input"
-    if stage.is_dir() and not stage.is_symlink():
-        shutil.rmtree(stage)
+def gitignore_above(path: Path) -> Path | None:
+    """The nearest .gitignore in a folder above `path`, or None.
+
+    osv-scanner (CLI and MCP scan) reads every .gitignore from the filesystem root down to the folder it
+    scans, and skips a file that any of them matches; a deeper .gitignore can't re-include it. A project
+    that ignores dependency-audit-out/ (or obj/, where NuGet's project.assets.json lives) would hide the
+    whole staged input from the MCP scan, which has no --no-ignore option, and it would report
+    "no packages found in scan". Whether a pattern matches isn't worked out here: any .gitignore above
+    the folder counts."""
+    for parent in path.parents:
+        if (parent / ".gitignore").is_file():
+            return parent / ".gitignore"
+    return None
+
+
+def scan_input_dir(raw: Path) -> tuple[Path, list[Path], str | None]:
+    """Where to stage the scan input: raw/scan-input/, or, when a .gitignore above it could hide it from
+    osv-scanner, a folder for this output folder under the system temp folder. Returns the folder, every
+    folder this output folder may have staged into before (to clear), and a note or gap to print."""
+    default = (raw / "scan-input").resolve()
+    found = gitignore_above(default)
+    if found is None:
+        return default, [default], None
+    key = hashlib.sha256(str(default).encode("utf-8")).hexdigest()[:16]
+    alt = Path(tempfile.gettempdir()).resolve() / "dependency-audit-scan-input" / key
+    if gitignore_above(alt) is None:
+        return alt, [default, alt], ("staged the scan input in %s instead of raw/scan-input/: osv-scanner skips files "
+                                     "that %s could match" % (C.posix(alt), C.posix(found)))
+    return default, [default, alt], ("gap: osv-scanner may read nothing from raw/scan-input/: %s and %s are above it and "
+                                     "the temp folder, and osv-scanner skips files a .gitignore matches (the CLI runs "
+                                     "with --no-ignore; the MCP scan can't)" % (C.posix(found), C.posix(gitignore_above(alt))))
+
+
+def stage_scan_input(root: Path, raw: Path, paths) -> tuple[str, list[str], str | None]:
+    """Copy the manifests and lockfiles, and nothing else, to the scan-input folder at their relative paths
+    (see scan_input_dir). The osv-scanner CLI and MCP scan and trivy are pointed at this folder instead of
+    the project (hard rule 0): a scanner that never sees a source file can't send anything derived from one."""
+    stage, previous, note = scan_input_dir(raw)
+    for old in previous:
+        if old.is_dir() and not old.is_symlink():
+            shutil.rmtree(old)
     stage.mkdir(parents=True, exist_ok=True)
     root_res = root.resolve()
     staged = []
@@ -3361,7 +3397,7 @@ def stage_scan_input(root: Path, raw: Path, paths) -> tuple[str, list[str]]:
             staged.append(rel)
         except OSError:
             continue
-    return C.posix(stage.resolve()), staged
+    return C.posix(stage.resolve()), staged, note
 
 
 def clear_previous_run(raw: Path) -> list[str]:
@@ -3401,10 +3437,12 @@ def main(argv=None):
     inv.run()
     data = inv.to_json(started)
     # only package manifests and lockfiles: not vendored copies, not Dockerfiles, not content files
-    data["target"]["scan_path"], data["scope"]["scan_input_files"] = stage_scan_input(
+    data["target"]["scan_path"], data["scope"]["scan_input_files"], stage_note = stage_scan_input(
         root, C.raw_dir(args.out),
         [m["path"] for m in data["manifests"] if m["kind"] in ("manifest", "lockfile") and m["ecosystem"] != "Containers"]
         + [f for fs in inv.unsupported.values() for f in fs])
+    if stage_note and stage_note.startswith("gap: "):
+        data["gaps"].append(stage_note[5:])
     out = C.raw_dir(args.out) / "inventory.json"
     C.write_json(out, data)
     if removed:
@@ -3437,6 +3475,8 @@ def main(argv=None):
         print("prompt-injection leads to review: %d" % len(data["integrity_leads"]))
     if data["ecosystems_unsupported"]:
         print("unsupported ecosystems: %s" % ", ".join(u["ecosystem"] for u in data["ecosystems_unsupported"]))
+    if stage_note and not stage_note.startswith("gap: "):
+        print("scan input: %s" % stage_note)
     for g in data["gaps"]:
         print("gap: %s" % g)
     for e in data["errors"]:

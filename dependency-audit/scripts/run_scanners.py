@@ -21,8 +21,10 @@ Scanners and how each stays read-only (hard rule 5). Every scanner runs from a s
 raw/scanners/, never from the project, so repository config such as .npmrc credentials, .trivyignore,
 .bundler-audit.yml or composer's audit.ignore can't steer or hide results:
     osv-scanner          scan source -r --format json --config <empty file> --no-call-analysis=all
-                         --x-disable-plugins=directory, on raw/scan-input/ (copies of the manifests and
-                         lockfiles only: hard rule 0, no source file is ever in reach)
+                         --no-ignore --x-disable-plugins=directory, on the staged scan input (target.scan_path:
+                         copies of the manifests and lockfiles only, hard rule 0, no source file is ever in
+                         reach). --no-ignore because osv-scanner otherwise skips what any .gitignore above
+                         that folder matches, such as the project's dependency-audit-out/ or obj/ rules
     npm-audit            npm audit --json --package-lock-only, on copies of package.json + the lockfile,
                          against the public registry
     pip-audit            pip-audit -f json -r <fully pinned requirements file> --no-deps --disable-pip
@@ -33,7 +35,7 @@ raw/scanners/, never from the project, so repository config such as .npmrc crede
     dotnet-list-package  dotnet list <project> package --vulnerable --include-transitive --format json,
                          only for projects already restored (obj/project.assets.json); never restores
     trivy                trivy fs --scanners vuln --format json --offline-scan --ignorefile <empty file>,
-                         on raw/scan-input/
+                         on the staged scan input, with its telemetry and version check off
     govulncheck          never run: it loads Go packages through the Go toolchain (open question 13)
 When the inventory has private packages, scanners that would send package names to a public service
 (osv-scanner, npm-audit, pip-audit, composer-audit) are skipped, and so is dotnet-list-package when a
@@ -61,6 +63,8 @@ import common as C  # noqa: E402
 
 SCANNERS = ("osv-scanner", "npm-audit", "pip-audit", "cargo-audit", "bundle-audit", "composer-audit",
             "dotnet-list-package", "trivy", "govulncheck")
+# A scanner that ran but read no packages checked nothing: it must not count as a tool used with 0 matches.
+NOTHING_READ = "ran, but read no packages from the staged manifests and lockfiles (none in a format it reads)"
 MCP_STATUSES = ("used", "not-configured", "failed", "skipped-private", "skipped-go", "skipped-offline")
 SENDS_NAMES_TO = {"osv-scanner": "OSV.dev and deps.dev", "npm-audit": "the npm registry", "pip-audit": "PyPI",
                   "composer-audit": "Packagist"}
@@ -186,6 +190,8 @@ class Runner:
             raise ToolError("refused to pass a path through the batch wrapper %s" % exe)
         env = dict(os.environ, NO_COLOR="1", NPM_CONFIG_UPDATE_NOTIFIER="false", NPM_CONFIG_FUND="false",
                    NPM_CONFIG_AUDIT_LEVEL="info", COMPOSER_NO_INTERACTION="1", TRIVY_NO_PROGRESS="true",
+                   # environment variables, not flags: a trivy too old to know them ignores them instead of failing
+                   TRIVY_DISABLE_TELEMETRY="true", TRIVY_SKIP_VERSION_CHECK="true",
                    PIP_DISABLE_PIP_VERSION_CHECK="1")
         try:
             return subprocess.run([exe] + args, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
@@ -255,10 +261,11 @@ class Runner:
         # "directory" plugins (vendored-code hashing, git commit lookups) off.
         scan_path = self.scan_path
         if scan_path is None:
-            self.status(name, "skipped", "no staged scan input (raw/scan-input/); rerun detect_inventory.py")
+            self.status(name, "skipped", "no staged scan input (target.scan_path); rerun detect_inventory.py")
             return
         args = ["scan", "source", "-r", "--format", "json", "--output-file", str(cli_out), "--config", str(empty),
-                "--no-call-analysis=all", "--allow-no-lockfiles", "--x-disable-plugins=directory", str(scan_path)]
+                "--no-call-analysis=all", "--allow-no-lockfiles", "--no-ignore", "--x-disable-plugins=directory",
+                str(scan_path)]
         why = {"not-configured": "no osv-scanner MCP server is configured, so the CLI ran instead (Step 4.1)",
                "failed": "the MCP scan failed, so the CLI ran instead (Step 4.1)",
                "skipped-go": "Go modules are present, so the CLI ran with --no-call-analysis=all instead of the MCP scan "
@@ -272,6 +279,9 @@ class Runner:
         log = self.save("osv-scanner.stderr.txt", r.stderr)
         st["runs"].append({"target": ".", "command": "osv-scanner " + " ".join(args[:-1]) + " <target>",
                            "exit_code": r.returncode, "output": "osv-cli.json", "log": log})
+        # The JSON lists only packages with advisories, so the packages read come from the log's
+        # "Scanned <file> file and found N packages" lines.
+        read = sum(int(n) for n in re.findall(r"\bfound (\d+) packages?\b", r.stderr or ""))
         if r.returncode in (0, 1) and cli_out.is_file():
             try:
                 data = C.read_json(cli_out)
@@ -279,8 +289,11 @@ class Runner:
                                     for p in res.get("packages") or [])
             except ValueError as e:
                 st.update(status="failed", reason="unreadable JSON output (%s)" % e)
+            else:
+                if not read and not st["matches"]:
+                    st.update(status="not-applicable", reason=NOTHING_READ)
         elif r.returncode == 128:
-            st.update(reason="no lockfiles or manifests it can read", matches=0)
+            st.update(status="not-applicable", reason=NOTHING_READ)
         else:
             st.update(status="failed", reason="exit code %d: %s" % (r.returncode, (r.stderr or "").strip()[-300:]))
 
@@ -567,7 +580,7 @@ class Runner:
         if not self.gate(name, bool(self.manifests), exe):
             return
         if self.scan_path is None:
-            self.status(name, "skipped", "no staged scan input (raw/scan-input/); rerun detect_inventory.py")
+            self.status(name, "skipped", "no staged scan input (target.scan_path); rerun detect_inventory.py")
             return
         st = self.status(name, "ran", None, version=self.version_of(exe))
         empty = self.work / "empty.trivyignore"
@@ -602,6 +615,9 @@ class Runner:
                 count += 1
         run["matches"] = count
         self.finish(st)
+        if st["status"] == "ran" and not data.get("Results"):
+            # trivy lists a result for every file it read, even without advisories
+            st.update(status="not-applicable", reason=NOTHING_READ)
 
     def govulncheck(self):
         if "govulncheck" in self.selected:

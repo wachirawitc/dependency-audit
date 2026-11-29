@@ -15,7 +15,9 @@ Read-only: it installs nothing, never runs `claude mcp add` or `remove`, and wri
            show registrations of the same name at other scopes, and servers registered under another
            name. `claude mcp list` isn't used: it starts every configured server to check its health,
            while `get` starts only this one. gopls and govulncheck are n/a (open question 13). Optional
-           scanners are detected only (open question 16).
+           scanners are detected only (open question 16), and so are the helper tools: git (the report
+           header's commit and branch), Go and Homebrew (osv-scanner install methods; Homebrew is n/a
+           on Windows). A missing helper tool has impact none.
   network  one plain HTTPS request to each host in hard rule 5 (rules/requirements.yaml), with no
            package names; any HTTP answer counts as reachable. --mode setup also checks the download
            hosts of the install methods the plan uses, and leaves out downloads that can't work.
@@ -524,6 +526,23 @@ def check_scanner(sc, ecosystems, private_packages):
     return item("scanner:%s" % sid, "scanner", sid, "missing", detail=("Not installed." + note).strip(), fix=manual(OPTIONAL_HINT))
 
 
+OS_NAMES = {"windows": "Windows", "darwin": "macOS", "linux": "Linux"}
+
+
+def check_helper(tool, osn):
+    """git, Go and Homebrew: used when present, never installed, and never with an impact on an audit."""
+    tid, name = tool["id"], tool.get("name") or tool["id"]
+    if tool.get("os") and osn not in tool["os"]:
+        return item("tool:%s" % tid, "tool", name, "n/a", detail="%s Not available on %s." % (tool.get("needed_for") or "", OS_NAMES.get(osn, osn)))
+    exe = C.find_tool(tool.get("command") or tid)
+    if exe:
+        version = C.tool_version([exe] + list(tool.get("version_args") or ["--version"]))
+        return item("tool:%s" % tid, "tool", name, "ok", found="%s at %s" % (version or "version unknown", exe),
+                    detail=tool.get("needed_for"))
+    return item("tool:%s" % tid, "tool", name, "missing", detail=sentences(tool.get("needed_for"), tool.get("if_missing")),
+                fix=manual(tool.get("hint") or "Install it yourself; setup never installs it."))
+
+
 # --------------------------------------------------------------------------- network
 
 def policy_hosts():
@@ -680,6 +699,8 @@ def build(args):
 
     for sc in req.get("optional_scanners") or []:
         items.append(check_scanner(sc, ecosystems, private_packages))
+    for tool in req.get("helper_tools") or []:
+        items.append(check_helper(tool, osn))
 
     # network
     hosts = list(req.get("hosts") or []) + [h for h in policy_hosts() if h["host"] not in {x["host"] for x in req.get("hosts") or []}]

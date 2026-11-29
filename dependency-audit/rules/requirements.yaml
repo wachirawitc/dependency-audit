@@ -127,6 +127,31 @@ optional_scanners:
     allowed: false
     reason: "Never run: it loads Go packages (open question 13)."
 
+# Helper tools the scripts use when they are present. Detected only: --setup never installs them, and
+# a missing one has no impact on an audit's findings.
+helper_tools:
+  - id: git
+    name: git
+    version_args: [--version]
+    needed_for: "Commit, branch and uncommitted-changes flag in the report header (read-only git commands)."
+    if_missing: "The report header has no commit or branch."
+    hint: "Install Git from git-scm.com or your package manager."
+  - id: go
+    name: Go
+    command: go
+    version_args: [version]
+    needed_for: "--setup: installs osv-scanner with go install, the preferred method."
+    if_missing: "Setup installs osv-scanner with Homebrew or from the GitHub release instead."
+    hint: "Install Go from go.dev/dl, or leave it: setup has other install methods."
+  - id: brew
+    name: Homebrew
+    command: brew
+    os: [darwin, linux]
+    version_args: [--version]
+    needed_for: "--setup: installs osv-scanner with Homebrew when Go is missing."
+    if_missing: "Setup downloads the osv-scanner GitHub release instead and checks its SHA-256."
+    hint: "Install Homebrew from brew.sh, or leave it: setup has other install methods."
+
 # Hard rule 5's hosts. --setup-dry sends one plain HTTPS request to each (no package names) to
 # check it can be reached. An unreachable host makes that part of an audit offline. The hosts of
 # the support-policy pages in support_sources.yaml are added automatically.

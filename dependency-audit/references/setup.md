@@ -15,24 +15,22 @@ Answers one question: will an audit on this machine, and in this project, run sm
 
 1. Run `python <skill>/scripts/setup_check.py [path] --format json`. The exit code matches the verdict:
    0 Ready, 1 Ready with gaps (something degrades the audit), 2 Not ready (something blocks it).
-2. Report in chat, verdict first. Give one row per item that isn't `ok`: status, impact, what it means for
-   an audit, and the fix (the command `--setup` would run, or "manual"). Collapse the `ok` items into a
-   line, for example "Python 3.14.9, skill files and 17 of 17 hosts OK".
+2. Report in chat, verdict first, then the tools table that SKILL.md describes ("`--setup-dry` tools
+   table"): every tool, with the missing ones marked. For the items that aren't tools, give one row per
+   host that isn't `ok` and per `gap`: status, impact, what it means for an audit, and the fix (the
+   command `--setup` would run, or "manual"). Collapse the `ok` ones into a line, for example "skill
+   files and 17 of 17 hosts OK".
 3. If `suggest_setup` is true, suggest `/dependency-audit --setup`.
 
 Don't install, register or write anything in this mode, even if the fix looks trivial.
 
+The rows below the tools table (SKILL.md has the full example):
+
 ```
-Setup check: Ready with gaps
-
-  missing   degrades  osv-scanner 2.2.4+        not installed; audits fall back to OSV.dev batch queries
-                                                fix: go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.0
-  missing   degrades  osv-scanner MCP server    not registered; audits fall back to the CLI
-                                                fix: claude mcp add --scope user osv-scanner -- C:\Go\bin\osv-scanner.exe experimental-mcp
   gap       degrades  Maven private repository  pom.xml: repository nexus.acme.internal; no MCP scan or CLI for this project (manual)
-  n/a       none      gopls MCP server          not used (open question 13)
+  unreachable degrades api.deps.dev             osv-scanner can't resolve pom.xml transitive dependencies
 
-OK: Python 3.14.9, skill files, 17 of 17 hosts reachable, npm and dotnet scanners installed.
+OK: skill files, 16 of 17 hosts reachable. gopls and govulncheck are never used.
 Run /dependency-audit --setup to fix what setup can fix.
 ```
 
@@ -73,8 +71,10 @@ folders and the user-scope MCP configuration), never the project.
   replaced: the plan removes it and adds it again with the new path.
 - Never register servers the skill doesn't use. gopls stays off, and so does govulncheck: both load Go packages
   and may download modules (open question 13).
-- Optional scanners (`pip-audit`, `cargo audit`, `trivy`, …) and Python itself are reported, never
-  installed (open questions 10 and 16).
+- Optional scanners (`pip-audit`, `cargo audit`, `trivy`, …), the helper tools (`git`, Go, Homebrew) and
+  Python itself are reported, never installed (open questions 10 and 16). A missing helper tool has impact
+  `none`: `git` only fills the report header's commit and branch, and Go and Homebrew are just two of
+  setup's ways to install osv-scanner.
 - Without the `claude` CLI (another agent), the MCP fix is manual: tell the user to register
   `<absolute path to osv-scanner> experimental-mcp` as an MCP server named `osv-scanner` in their agent.
 - Without network, downloads are left out of the plan; what is already installed can still be registered.
@@ -88,7 +88,7 @@ folders and the user-scope MCP configuration), never the project.
 | `outdated` | Installed below the minimum version |
 | `conflict` | An MCP server with the same name at project or local scope |
 | `unreachable` | A host the audit or the download needs can't be reached |
-| `n/a` | Doesn't apply (gopls and govulncheck; a scanner for an ecosystem the project doesn't use) |
+| `n/a` | Doesn't apply (gopls and govulncheck; a scanner for an ecosystem the project doesn't use; Homebrew on Windows) |
 | `gap` | A known coverage gap in the project that no install fixes (private registries, Maven private repositories, manifests without lockfiles, unsupported ecosystems, Go call analysis) |
 
 Impact: `blocks` (the audit can't produce valid reports: Python or the skill's files), `degrades` (the
