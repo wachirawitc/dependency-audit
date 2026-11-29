@@ -3,7 +3,7 @@
 > Status: Draft v0.7 · 2026-11-10 (v0.2: dependency vulnerabilities come from the osv-scanner MCP server, see §2 Prerequisites and Step 4. v0.3: .NET Framework runtime check via endoflife.date `dotnetfx`, and NuGet deprecation via the nuget.org registration API, see Steps 2–3. v0.4: deps.dev allowed for Maven resolution, private Maven repositories, optional gopls MCP reachability for Go, see §2 and Step 4. v0.5: renamed from `security-audit`; code, secret and configuration checks removed, so the skill audits dependencies and runtimes only. v0.6: `--setup` mode installs and registers the tools the skill needs, at user scope, see §2. v0.7: `--setup-dry` reports missing requirements and their impact without changing anything; it replaces `--setup --check`)
 > Purpose: Spec for an agent skill that audits a project's libraries, frameworks and runtimes, and writes a report in **JSON** and **HTML**.
 > Example output: `samples/dependency-report.json` and `samples/dependency-report.html` (a fictional project, updated for v0.7). The HTML is rendered from the JSON by `dependency-audit/scripts/render_html.py` with `dependency-audit/templates/report.html.tmpl`: `python dependency-audit/scripts/render_html.py samples/dependency-report.json`. Where a sample disagrees with this spec, follow the spec.
-> **Implementation status:** the skill is implemented (`dependency-audit/SKILL.md`, version 1.4.1), and several design choices and open questions below were settled in the code. Where this spec and the implementation (`SKILL.md`, `scripts/`, `schema/report.schema.json`, `rules/`) disagree, the implementation is the current behavior; §11 marks the questions it settled. Script messages cite this spec's numbering (`Step 4.7`, `open question 13`).
+> **Implementation status:** the skill is implemented (`dependency-audit/SKILL.md`, version 1.4.2), and several design choices and open questions below were settled in the code. Where this spec and the implementation (`SKILL.md`, `scripts/`, `schema/report.schema.json`, `rules/`) disagree, the implementation is the current behavior; §11 marks the questions it settled. Script messages cite this spec's numbering (`Step 4.7`, `open question 13`).
 
 ---
 
@@ -82,9 +82,10 @@ Setup is a separate mode, run once per machine (and again after upgrades). It is
 | Network access to the hosts in hard rule 5 (OSV.dev, endoflife.date, the registries, deps.dev) | Steps 3–4 | Checked, never changed. Unreachable hosts are reported so the user knows runs will be partly offline |
 | `gopls` binary and MCP server, registered as `gopls` | Step 4.7 for Go projects | Not offered: open question 13 was settled so that gopls never runs |
 | Optional SCA scanners (`pip-audit`, `cargo audit`, …) | Step 4.4 | Detected and reported only (open question 16) |
+| Helper tools: `git`, Go, Homebrew (`helper_tools`); the `claude` CLI | Report header (git); installing osv-scanner and registering the MCP server (Go, Homebrew, `claude`) | Detected and reported only; a missing one has impact `none` |
 
 **Steps.**
-1. **Check.** `scripts/setup_check.py` reports each requirement as `ok`, `missing`, `outdated`, `conflict`, `unreachable` (network hosts) or `n/a` (an optional tool that doesn't apply), as JSON. It runs `claude mcp list` and `claude mcp get <name>` to see which MCP servers are registered and at which scope. `--setup-dry` stops after this step (see "Dry run" below).
+1. **Check.** `scripts/setup_check.py` reports each requirement as `ok`, `missing`, `outdated`, `conflict`, `unreachable` (network hosts) or `n/a` (an optional tool that doesn't apply), as JSON. It runs `claude mcp get osv-scanner` for the effective registration and its connection status, and reads Claude Code's config files for registrations of the same name at other scopes (it doesn't run `claude mcp list`, which starts every configured server). `--setup-dry` stops after this step (see "Dry run" below).
 2. **Plan.** The agent shows the exact commands it will run, with versions and install locations, and **waits for the user's approval**. Nothing is installed without it.
 3. **Install binaries** into user-level directories only (no `sudo`, no admin rights, no system-wide installs). Never pipe a download straight into a shell.
    - `osv-scanner`, in order of preference:
@@ -111,12 +112,12 @@ Setup is a separate mode, run once per machine (and again after upgrades). It is
 
 ### Dry run (`--setup-dry`)
 
-`--setup-dry` answers one question: will an audit on this machine (and, with `path`, this project) run smoothly, and if not, what's missing? It runs `scripts/setup_check.py` and reports. It never installs anything, never runs `claude mcp add` or `remove`, and writes no files. Apart from whatever `claude mcp list` does to report each server's connection status, its only network traffic is one plain HTTPS request to each host in hard rule 5, to check that the host can be reached; no package names are sent.
+`--setup-dry` answers one question: will an audit on this machine (and, with `path`, this project) run smoothly, and if not, what's missing? It runs `scripts/setup_check.py` and reports. It never installs anything, never runs `claude mcp add` or `remove`, and writes no files. Apart from the health check `claude mcp get osv-scanner` runs on that one server, its only network traffic is one plain HTTPS request to each host in hard rule 5, to check that the host can be reached; no package names are sent.
 
 **What it checks:**
 - **Machine:** everything in the requirements table above, plus:
   - each registered MCP server's command still exists at its path (a server can point at a binary that has since been removed or moved);
-  - the server shows as connected, when `claude mcp list` reports connection status;
+  - the server shows as connected, as `claude mcp get` reports;
   - registrations with the same name at another scope (`conflict`).
 - **Project** (only when `path` is given, from file names and manifests alone, without network):
   - which ecosystems are present, and so which optional scanners apply (gopls and govulncheck are always `n/a`, open question 13);
@@ -359,7 +360,7 @@ Skip Steps 4.1–4.3 in offline mode (all three query OSV.dev), and every Step 4
 - Write the result text verbatim to `<out>/raw/osv-mcp-scan.txt`.
 - From that text, `query_osv.py --mcp-text` writes `<out>/raw/osv-mcp-matches.json`: one entry per row, holding the source file, ecosystem, package, version and the OSV IDs exactly as printed. Drop rows whose source file is under an excluded path (Step 1); the scan doesn't apply the exclusions itself.
 - `No issues found` means zero matches, not zero coverage. Record the scanned files the text lists in `scan.coverage`.
-- If the tool is unavailable, errors or times out, record it in `scan.errors`. Then `run_scanners.py` runs the CLI instead: `osv-scanner scan source -r --format json --config <empty file in raw/> --no-call-analysis=all --x-disable-plugins=directory <target.scan_path>` (§5 rule 0). The `--config` override stops the scan from applying the repository's own `osv-scanner.toml`, which the MCP tool can't do.
+- If the tool is unavailable, errors or times out, record it in `scan.errors`. Then `run_scanners.py` runs the CLI instead: `osv-scanner scan source -r --format json --config <empty file in raw/> --no-call-analysis=all --allow-no-lockfiles --no-ignore --x-disable-plugins=directory <target.scan_path>` (§5 rule 0). `--no-ignore` because osv-scanner otherwise skips files that any `.gitignore` above the scanned folder matches; for the same reason `detect_inventory.py` stages the input under the system temp folder when a `.gitignore` is above `raw/scan-input/`, since the MCP tool has no such option. The `--config` override stops the scan from applying the repository's own `osv-scanner.toml`, which the MCP tool can't do.
 
 **4.2 Fetch the facts (`query_osv.py --ids`).** For each ID in the match list (or the CLI JSON), the script fetches the record from OSV.dev (`/v1/vulns/<id>`), saves it to `<out>/raw/osv/<ID>.json`, and normalizes the affected range, fixed versions, aliases, CVSS and references.
 - The script checks that the record really lists that package and version as affected.

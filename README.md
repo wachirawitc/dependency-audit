@@ -34,13 +34,15 @@ Key guarantees (full list in [`dependency-audit/SKILL.md`](dependency-audit/SKIL
 
 - **The skill never uploads source code.** Its scripts, scanners and tool calls send no file
   content, excerpt or hash from the audited repository anywhere: osv-scanner and trivy read only a
-  staged copy of the manifests and lockfiles (`raw/scan-input/`), never the project, and the reports
+  staged copy of the manifests and lockfiles (`raw/scan-input/`, or a folder under the system
+  temp folder when a `.gitignore` above `raw/` would hide it from osv-scanner), never the project, and the reports
   stay on local disk. The one exception is inherent to any agent: files the agent reads during
   triage (to check reachability) are part of its session with the model provider.
 - Advisory IDs and EOL dates come only from sources fetched during the run, never from the model's memory.
 - Private or internal package names are never sent to public services.
-- The project is never built or executed, and no `osv-scanner.toml` is written. The only change
-  to the project is deleting a previous run's `dependency-audit-out/` folder at its root before scanning.
+- The project is never built or executed, and no `osv-scanner.toml` is written. Apart from writing
+  the output folder (`dependency-audit-out/` in the project by default), the only change to the
+  project is deleting a previous run's `dependency-audit-out/` folder at its root before scanning.
 - Registry credentials found in the project are shown only in redacted form (`npm_…(40)`).
 - Repository text that tries to steer the audit is reported as a `prompt-injection-attempt` finding.
 
@@ -50,12 +52,26 @@ The source of truth for everything below is
 [`dependency-audit/rules/requirements.yaml`](dependency-audit/rules/requirements.yaml), which `--setup-dry`
 checks.
 
-| Requirement | Version | If it's missing | Installed by `--setup` |
-|---|---|---|---|
-| Python | 3.11 or later (`tomllib`); standard library only, no `pip install` | **Blocks**: no script runs | No, install it yourself |
-| [osv-scanner](https://github.com/google/osv-scanner) binary | 2.2.4 or later; setup installs 2.7.0 | Degrades: vulnerabilities come only from OSV.dev batch queries over the inventory, which misses packages osv-scanner resolves itself (for example `pom.xml` transitive dependencies) | Yes |
-| osv-scanner MCP server, named `osv-scanner`, running `osv-scanner experimental-mcp` | same binary | Degrades: the audit falls back to the osv-scanner CLI | Yes, at user scope with the binary's absolute path |
-| Network access (see below) | | Degrades: that part of the audit runs as `--offline` | n/a |
+Every tool the skill uses:
+
+| Tool | Version | Used for | If it's missing | Installed by `--setup` |
+|---|---|---|---|---|
+| Python (`python`, `python3` or `py -3`) | 3.11 or later (`tomllib`); standard library only, no `pip install` | Every script | **Blocks**: no script runs | No, install it yourself |
+| [osv-scanner](https://github.com/google/osv-scanner) binary | 2.2.4 or later; setup installs 2.7.0 | The CLI fallback scan, and the binary behind the MCP server | Degrades: vulnerabilities come only from OSV.dev batch queries over the inventory, which misses packages osv-scanner resolves itself (for example `pom.xml` transitive dependencies) | Yes |
+| osv-scanner MCP server, named `osv-scanner`, running `osv-scanner experimental-mcp` | same binary | The primary vulnerability scan | Degrades: the audit falls back to the osv-scanner CLI | Yes, at user scope with the binary's absolute path |
+| `claude` CLI | any | Registering the MCP server during `--setup` | `--setup` can't register it; register it yourself (see the notes) | No |
+| Go (`go`) or Homebrew (`brew`) | any | Installing osv-scanner during `--setup` | Setup downloads the GitHub release instead and verifies its SHA-256 checksum | No |
+| `git` | any | Commit, branch and uncommitted-changes flag in the report header (read-only commands) | The report has no commit | No |
+| npm (`npm audit`) | any | Optional scanner: `package-lock.json` and `npm-shrinkwrap.json` | That scanner doesn't run | No |
+| `pip-audit` | any | Optional scanner: fully pinned Python requirements files | That scanner doesn't run | No |
+| `cargo audit` (or `cargo-audit`) | any | Optional scanner: `Cargo.lock` | That scanner doesn't run | No |
+| `bundle-audit` (or `bundler-audit`) | any | Optional scanner: `Gemfile.lock` | That scanner doesn't run | No |
+| Composer (`composer audit`) | any | Optional scanner: `composer.lock` | That scanner doesn't run | No |
+| .NET SDK (`dotnet list package --vulnerable`) | any | Optional scanner: NuGet projects already restored (`obj/project.assets.json`) | That scanner doesn't run | No |
+| trivy (`trivy fs`) | any | Optional scanner: the lockfiles it reads, in any ecosystem | That scanner doesn't run | No |
+| Network access (see below) | | Registry, advisory and end-of-life lookups | Degrades: that part of the audit runs as `--offline` | n/a |
+
+`govulncheck` and `gopls` are never used, because they load Go packages and may download modules.
 
 Notes:
 
@@ -80,17 +96,16 @@ Notes:
 
 With no network, use `--offline`: support statuses become `unknown` and no advisory IDs are reported.
 
-**Optional scanners.** When installed, these also run, read-only, each with a scratch folder as its working
-directory so repository config can't steer it: `npm audit`, `pip-audit`, `cargo audit`, `bundle-audit`,
-`composer audit`, `dotnet list package --vulnerable` and `trivy`. trivy, like osv-scanner, reads only
-`raw/scan-input/`, a copy of the manifests and lockfiles. Setup reports them but never installs them.
+**Optional scanners.** When installed, the optional scanners in the table also run, read-only, each with a
+scratch folder as its working directory so repository config can't steer it. trivy, like osv-scanner, reads
+only the staged copy of the manifests and lockfiles. Setup reports them but never installs them.
 They contact their own services: `npm audit`, `pip-audit` and `composer audit` send package names to
 the npm registry, PyPI and Packagist, so they (like the osv-scanner CLI) are skipped when the project
 has private packages;
 `cargo audit` and `bundle-audit` update their advisory databases; trivy runs with `--offline-scan` and
 sends no package names, but downloads its vulnerability database from `mirror.gcr.io` or `ghcr.io`
-(depending on its version) unless it's already cached. None run with `--offline`.
-`govulncheck` and `gopls` are never used, because they load Go packages and may download modules.
+(depending on its version) unless it's already cached; its telemetry and version check are turned off.
+None run with `--offline`.
 
 Check and install the requirements with the skill itself:
 
@@ -129,7 +144,10 @@ Outputs, in `--out`:
   [`schema/report.schema.json`](dependency-audit/schema/report.schema.json).
 - `dependency-report.html`: a self-contained page for people, rendered from the JSON.
 - `raw/`: the evidence behind every finding (inventory, OSV records, scanner output, triage), and
-  `raw/scan-input/`, the copy of the manifests and lockfiles the scanners read.
+  `raw/scan-input/`, the copy of the manifests and lockfiles the scanners read. osv-scanner skips
+  files that any `.gitignore` above the scanned folder matches, so when the project has a `.gitignore`
+  (which usually ignores `dependency-audit-out/` or `obj/`), that copy is staged under the system temp
+  folder instead, and `raw/inventory.json` names it in `target.scan_path`.
 
 Both reports show relative paths only, so they can be shared without exposing the machine's folder
 layout. `target.path` is the project folder relative to the report folder (`..` with the default
