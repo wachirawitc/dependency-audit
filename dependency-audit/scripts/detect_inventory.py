@@ -125,6 +125,18 @@ def nuget_norm(version: str) -> str:
     while len(parts) > 1 and parts[-1] == "0":
         parts.pop()
     return ".".join(parts) + sep + pre
+
+
+_DEBUG_CONDITION = re.compile(
+    r"^\s*(?:'\$\(Configuration\)'\s*==\s*'Debug'|'Debug'\s*==\s*'\$\(Configuration\)')\s*$", re.I)
+
+
+def nuget_debug_only(condition) -> bool:
+    """True for an MSBuild Condition that holds only in the Debug configuration, such as
+    "'$(Configuration)' == 'Debug'". Anything more complex is treated as possibly true in Release."""
+    return bool(condition and _DEBUG_CONDITION.match(condition))
+
+
 CDN_PATTERNS = [
     re.compile(r"cdn\.jsdelivr\.net/npm/(?P<pkg>@?[\w.\-]+(?:/[\w.\-]+)?)@(?P<ver>\d[\w.\-]*)"),
     re.compile(r"unpkg\.com/(?P<pkg>@?[\w.\-]+(?:/[\w.\-]+)?)@(?P<ver>\d[\w.\-]*)"),
@@ -2461,8 +2473,13 @@ class Inventory:
                 for child in pg:
                     if isinstance(child.tag, str) and child.text:
                         props[child.tag] = child.text.strip()
+            debug_only = set()  # PackageReference elements restored only for the Debug configuration
+            for ig in root.iter("ItemGroup"):
+                for r in ig.iter("PackageReference"):
+                    if nuget_debug_only(ig.get("Condition")) or nuget_debug_only(r.get("Condition")):
+                        debug_only.add(id(r))
             refs = [(r.get("Include") or r.get("Update"), r.get("Version") or r.findtext("Version") or r.get("VersionOverride"),
-                     (r.get("PrivateAssets") or r.findtext("PrivateAssets") or "").lower())
+                     "debug" if id(r) in debug_only else (r.get("PrivateAssets") or r.findtext("PrivateAssets") or "").lower())
                     for r in root.iter("PackageReference")]
             is_test = (props.get("IsTestProject", "").lower() == "true" or
                        any((x or "").lower() in ("microsoft.net.test.sdk", "xunit", "nunit", "mstest.testframework") for x, _, _ in refs))
@@ -2498,7 +2515,8 @@ class Inventory:
                     ver = re.sub(r"\$\(([^)]+)\)", lambda m: props.get(m.group(1), m.group(0)), ver)
                     if "$(" in ver:
                         ver = None
-                scope = "dev" if is_test else ("build" if private_assets == "all" else "runtime")
+                scope = ("dev" if is_test or private_assets == "debug"
+                         else ("build" if private_assets == "all" else "runtime"))
                 direct_scope[pkg_id.lower()] = scope
                 declared.append((pkg_id, ver, scope))
             if lock_rel:
@@ -2637,9 +2655,17 @@ class Inventory:
             graph = {k.lower(): (k, v) for k, v in (deps or {}).items()}
             seen = set()
             roots = [k for k, (_, v) in graph.items() if (v or {}).get("type") in ("Direct",)]
-            for r in roots:
+            # Walk runtime roots first, so a package shared with a dev, build or Debug-only root keeps the
+            # runtime scope; a lockfile written by a Debug restore contains the Debug-only trees too. A root
+            # that another root depends on is walked as direct, with the better of the two scopes.
+            rank = {"runtime": 0, "build": 1, "dev": 2}
+            root_scope = {k: direct_scope.get(k, "dev" if is_test else "runtime") for k in roots}
+            pending = list(roots)
+            while pending:
+                r = min(pending, key=lambda k: rank.get(root_scope[k], 3))
+                pending.remove(r)
                 queue = deque([(r, [], True)])
-                scope = direct_scope.get(r, "dev" if is_test else "runtime")
+                scope = root_scope[r]
                 while queue:
                     key, chain, is_direct = queue.popleft()
                     if key in seen or key not in graph:
@@ -2654,8 +2680,12 @@ class Inventory:
                                  declared=(info or {}).get("requested") if is_direct else None, workspace=ws,
                                  private=priv_of(name), mirror=mirror)
                     for child in ((info or {}).get("dependencies") or {}):
-                        if child.lower() not in seen:
-                            queue.append((child.lower(), chain + ["%s@%s" % (name, ver)], False))
+                        c = child.lower()
+                        if c in root_scope:
+                            if c in pending and rank.get(scope, 3) < rank.get(root_scope[c], 3):
+                                root_scope[c] = scope
+                        elif c not in seen:
+                            queue.append((c, chain + ["%s@%s" % (name, ver)], False))
             for key, (name, info) in graph.items():
                 if key not in seen and (info or {}).get("type") not in ("Project",):
                     ver = (info or {}).get("resolved")
