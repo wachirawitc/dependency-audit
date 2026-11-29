@@ -122,14 +122,15 @@ def under_excluded(path: str, excluded) -> bool:
 
 class Runner:
     def __init__(self, out: Path, inv: dict, args):
-        self.raw = C.raw_dir(out)
+        # absolute: tools run with cwd=self.work, so a relative path given to them would resolve under it
+        self.raw = C.raw_dir(out).resolve()
         self.work = self.raw / "scanners"
         self.inv = inv
         self.args = args
-        self.target = Path((inv.get("target") or {}).get("path") or ".")
+        self.target = Path((inv.get("target") or {}).get("path") or ".").resolve()
         # hard rule 0: osv-scanner and trivy read only this staged copy of the manifests and lockfiles
         sp = (inv.get("target") or {}).get("scan_path")
-        self.scan_path = Path(sp) if sp and Path(sp).is_dir() else None
+        self.scan_path = Path(sp).resolve() if sp and Path(sp).is_dir() else None
         self.excluded = (inv.get("scope") or {}).get("excluded_paths") or []
         self.offline = bool((inv.get("options") or {}).get("offline"))
         self.timeout = args.timeout
