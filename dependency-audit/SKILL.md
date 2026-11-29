@@ -9,7 +9,7 @@ description: >
   end-of-life or support-status check, SBOM-style inventory, or runs /dependency-audit.
 argument-hint: "[path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>] | --setup [path] | --setup-dry [path]"
 metadata:
-  version: "1.4.3"
+  version: "1.5.0"
 ---
 
 # Dependency audit
@@ -18,6 +18,10 @@ Every run writes two files that report the same findings: `dependency-report.jso
 `dependency-report.html` for people. Both have two sections: the **inventory** (libraries, frameworks
 and runtimes, each with its support status and where it is used) and the **vulnerabilities** (known
 advisories, plus out-of-support items that need action).
+
+The HTML also lists every out-of-support runtime and library (the entries `summary.out_of_support`
+counts), including dev and build dependencies that are never findings. `render_html.py` builds the list
+from the JSON; there is nothing to add for it.
 
 **Where each item is used** is part of every inventory entry, as paths relative to the project root:
 
@@ -317,7 +321,7 @@ Take every number from `dependency-report.json`, and list "Not covered" items fr
 (`tools_missing`, `ecosystems_unsupported`, `gaps`) and `scan.errors`. If `tools_missing` lists `osv-scanner-mcp`,
 suggest `/dependency-audit --setup`. Show credentials only in the redacted form.
 
-Say where each item is used, taking the paths from the fields in the table at the top (never from
+Say where each item is used, taking the paths from the fields in the "Where each item is used" table at the top (never from
 memory or a guess):
 
 - **Runtimes and frameworks**: one line each, with the files from its `evidence`. When the same

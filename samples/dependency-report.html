@@ -217,6 +217,7 @@ footer { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.8rem; color
         <thead><tr><th>ID</th><th>Severity</th><th>Finding</th><th>Package</th><th>Fix</th></tr></thead>
         <tbody><tr><td class="mono">F-001</td><td>High</td><td>Prototype pollution in lodash</td><td class="mono">lodash 4.17.15</td><td>Upgrade to 4.17.19 or later</td></tr><tr><td class="mono">F-003</td><td>High</td><td>Regular expression denial of service (ReDoS) in axios</td><td class="mono">axios 0.21.0</td><td>Upgrade to 0.21.2 or later</td></tr><tr><td class="mono">F-006</td><td>High</td><td>Production runs on Node.js 20, which is end-of-life</td><td class="mono">Node.js 20</td><td>Move to a supported Node.js LTS release in the Dockerfile, .nvmrc, engines and .gitlab-ci.yml, then run the test suite.</td></tr><tr><td class="mono">F-007</td><td>High</td><td>request is deprecated and gets no fixes</td><td class="mono">request 2.88.2</td><td>Replace request with the built-in fetch or with axios 1.x in src/services/shipping.ts.</td></tr><tr><td class="mono">F-002</td><td>Medium</td><td>Command injection in lodash template</td><td class="mono">lodash 4.17.15</td><td>Upgrade to 4.17.21 or later</td></tr><tr><td class="mono">F-004</td><td>Medium</td><td>Open redirect in express res.redirect</td><td class="mono">express 4.17.1</td><td>Upgrade to 4.19.2 or later</td></tr><tr><td class="mono">F-005</td><td>Medium</td><td>Server-side request forgery (SSRF) in axios</td><td class="mono">axios 0.21.0</td><td>Upgrade to 0.21.1 or later</td></tr><tr><td class="mono">F-008</td><td>Medium</td><td>Server-side request forgery (SSRF) in request</td><td class="mono">request 2.88.2</td><td>No fixed version</td></tr></tbody>
       </table></div>
+      <h3>Out of support</h3><div class="table-wrap"><table><thead><tr><th>Package or runtime</th><th>Version</th><th>Status</th><th>Where it is used</th></tr></thead><tbody><tr><td class="mono">Node.js</td><td class="mono">20</td><td>End-of-life since 2026-04-30</td><td class="mono">Dockerfile:1, .nvmrc, package.json (engines)</td></tr><tr><td class="mono">request</td><td class="mono">2.88.2</td><td>Deprecated</td><td class="mono">package.json, package-lock.json</td></tr><tr><td class="mono">typescript</td><td class="mono">5.3.3</td><td>End-of-life</td><td class="mono">package.json, package-lock.json</td></tr></tbody></table></div>
       <p class="muted small">Turn on JavaScript for filters, the full dependency list and finding details. All data is in dependency-report.json.</p>
     </div>
   </noscript>
@@ -252,6 +253,16 @@ footer { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.8rem; color
       <span class="count" id="find-count"></span>
     </div>
     <div class="findings" id="findings"></div>
+  </section>
+
+  <section aria-labelledby="h-oos" id="out-of-support">
+    <div class="section-head"><h2 id="h-oos">Out of support</h2><p class="muted small" id="oos-line"></p></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Package or runtime</th><th>Version</th><th>Status</th><th>Where it is used</th><th>Finding</th></tr></thead>
+        <tbody id="oos-body"></tbody>
+      </table>
+    </div>
   </section>
 
   <section aria-labelledby="h-inventory">
@@ -566,6 +577,32 @@ footer { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.8rem; color
     openFinding(a.getAttribute("data-open"));
     try { history.replaceState(null, "", "#" + a.getAttribute("data-open")); } catch (_) {}
   });
+
+  // Out of support: every runtime and library entry the summary count covers, runtimes first,
+  // then runtime-scope libraries, then the rest; direct before transitive.
+  var supportFinding = {};
+  R.vulnerabilities.forEach(function (f) { if (f.category === "support" && f.affected_package && !supportFinding[f.affected_package]) supportFinding[f.affected_package] = f.id; });
+  function frameworkOf(l) {
+    return R.inventory.frameworks.filter(function (f) { return f.package === l.name && f.ecosystem === l.ecosystem; })[0];
+  }
+  function oosRank(p) { return p.scope === undefined ? 0 : (p.scope === "runtime" ? 1 : 2) * 2 + (p.direct ? 0 : 1); }
+  oos.slice().sort(function (a, b) {
+    return oosRank(a) - oosRank(b) || STATUS.indexOf(a.support.status) - STATUS.indexOf(b.support.status) || a.name.localeCompare(b.name);
+  }).forEach(function (p) {
+    var isRuntime = p.scope === undefined, fw = isRuntime ? null : frameworkOf(p), fid = supportFinding[p.id];
+    var kind = isRuntime ? "Runtime" : [fw ? "Framework " + fw.name : null, cap(p.scope) + " dependency", p.direct ? "direct" : "transitive" + (p.introduced_by.length ? " via " + p.introduced_by.join(" → ") : "")].filter(Boolean).join(" · ");
+    var where = isRuntime ? p.evidence : libFiles(p);
+    $("oos-body").append(h("tr", { class: "attn st-" + p.support.status },
+      h("td", null, h("div", { class: "mono", text: p.name }), h("div", { class: "sub", text: kind }), p.support.reason ? h("div", { class: "sub", text: p.support.reason }) : null),
+      h("td", { class: "mono", text: p.version || "unknown" }),
+      h("td", null, statusEl(p.support)),
+      h("td", { class: "mono small", text: where.length ? where.join(", ") : (p.workspace || "") }),
+      h("td", null, fid ? h("a", { href: "#" + fid, class: "ref", "data-open": fid, text: fid })
+        : h("span", { class: "muted", text: p.scope === "dev" || p.scope === "build" ? "None: " + p.scope + " dependency, inventory only" : "None" }))));
+  });
+  if (!oos.length) $("oos-body").append(h("tr", null, h("td", { colspan: "5", class: "empty",
+    text: R.scan.mode === "offline" ? "Not checked: support status isn't verified offline." : "Nothing checked is out of support." })));
+  $("oos-line").textContent = oos.length ? "End-of-life, deprecated and unmaintained runtimes and packages, with the files to change. Development and build dependencies stay out of the findings." : "";
 
   // Dependencies
   $("inv-line").textContent = "Languages: " + R.inventory.languages.map(function (l) { return l.name; }).join(", ") + ". Support status comes from endoflife.date, the package registries and the projects' own policies.";

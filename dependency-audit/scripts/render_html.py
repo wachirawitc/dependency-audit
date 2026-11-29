@@ -13,7 +13,8 @@ rendered, with a "Report failed validation" banner at the top (spec §9), and th
 caller knows. The page is built from the JSON in the browser. This script fills five placeholders:
     __TITLE__       page title (HTML-escaped)
     __VALIDATION__  the validation banner, or nothing (every value HTML-escaped)
-    __NOSCRIPT__    static fallback shown when JavaScript is off (every value HTML-escaped)
+    __NOSCRIPT__    static fallback shown when JavaScript is off: headline, counts, top actions, the
+                    findings table and the out-of-support table (every value HTML-escaped)
     __DATA__        the report JSON, with every "<" written as \\u003c so it can't break the <script> block
     __DATA_FILE__   the JSON file name, as a JavaScript string literal
 Repository content is untrusted: every value from the report is escaped here, and the
@@ -84,6 +85,21 @@ def noscript_block(report, data_file_name):
     if not rows:
         rows.append('<tr><td colspan="5">No vulnerabilities were found by the checks that ran.</td></tr>')
 
+    oos_rows = []
+    for p in report["inventory"]["runtimes"] + report["inventory"]["libraries"]:
+        sup = p.get("support") or {}
+        if not sup.get("out_of_support"):
+            continue
+        status = sup.get("status", "") + (" since %s" % sup["eol_date"] if sup.get("eol_date") else "")
+        where = p.get("evidence") or [x for x in (p.get("manifest"), p.get("lockfile")) if x]
+        oos_rows.append('<tr><td class="mono">%s</td><td class="mono">%s</td><td>%s</td><td class="mono">%s</td></tr>'
+                        % (e(p["name"]), e(p.get("version") or "unknown"), e(status.capitalize()),
+                           e(", ".join(dict.fromkeys(where)))))
+    oos_table = ("" if not oos_rows else
+                 '<h3>Out of support</h3><div class="table-wrap"><table><thead><tr><th>Package or runtime</th>'
+                 '<th>Version</th><th>Status</th><th>Where it is used</th></tr></thead><tbody>%s</tbody></table></div>'
+                 % "".join(oos_rows))
+
     counts = summary["counts"]
     count_text = ", ".join("%d %s" % (counts[s], s) for s in SEV_ORDER if counts.get(s)) or "none"
     actions = "".join("<li>%s</li>" % e(a) for a in summary.get("top_actions", [])) or "<li>Nothing needs action.</li>"
@@ -97,10 +113,11 @@ def noscript_block(report, data_file_name):
         <thead><tr><th>ID</th><th>Severity</th><th>Finding</th><th>Package</th><th>Fix</th></tr></thead>
         <tbody>%s</tbody>
       </table></div>
+      %s
       <p class="muted small">Turn on JavaScript for filters, the full dependency list and finding details. All data is in %s.</p>
     </div>
   </noscript>""" % (e(summary["headline"]), e(summary["risk_rating"]), e(count_text),
-                    summary["out_of_support"], actions, "".join(rows), e(data_file_name))
+                    summary["out_of_support"], actions, "".join(rows), oos_table, e(data_file_name))
 
 
 def render(report, template, data_file_name, validation_errors=()):
