@@ -12,8 +12,7 @@ The audit is static and read-only. It does not review first-party code, scan for
 Docker, CI or infrastructure configuration.
 
 > **This is a read-only mirror.** The code is developed on GitLab and synced here from the
-> `develop` branch with [Copybara](https://github.com/google/copybara). Changes pushed directly to
-> this repository are overwritten by the next sync.
+> `develop` branch. Changes pushed directly to this repository are overwritten by the next sync.
 
 See [`samples/dependency-report.html`](samples/dependency-report.html) and
 [`samples/dependency-report.json`](samples/dependency-report.json) for example output (fictional project).
