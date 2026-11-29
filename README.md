@@ -11,8 +11,8 @@ For every run it reports:
 The audit is static and read-only. It does not review first-party code, scan for secrets, or check
 Docker, CI or infrastructure configuration.
 
-> **This is a read-only mirror.** The code is developed on GitLab and synced here from the
-> `develop` branch. Changes pushed directly to this repository are overwritten by the next sync.
+> **This is a read-only mirror.** Changes pushed directly to this repository are overwritten by the
+> next sync.
 
 See [`samples/dependency-report.html`](samples/dependency-report.html) and
 [`samples/dependency-report.json`](samples/dependency-report.json) for example output (fictional project).
@@ -83,8 +83,13 @@ With no network, use `--offline`: support statuses become `unknown` and no advis
 **Optional scanners.** When installed, these also run, read-only, each with a scratch folder as its working
 directory so repository config can't steer it: `npm audit`, `pip-audit`, `cargo audit`, `bundle-audit`,
 `composer audit`, `dotnet list package --vulnerable` and `trivy`. trivy, like osv-scanner, reads only
-`raw/scan-input/`, a copy of the manifests and lockfiles. Setup reports them but never installs them. Scanners
-that would send package names to a public service are skipped when the project has private packages.
+`raw/scan-input/`, a copy of the manifests and lockfiles. Setup reports them but never installs them.
+They contact their own services: `npm audit`, `pip-audit` and `composer audit` send package names to
+the npm registry, PyPI and Packagist, so they (like the osv-scanner CLI) are skipped when the project
+has private packages;
+`cargo audit` and `bundle-audit` update their advisory databases; trivy runs with `--offline-scan` and
+sends no package names, but downloads its vulnerability database from `mirror.gcr.io` or `ghcr.io`
+(depending on its version) unless it's already cached. None run with `--offline`.
 `govulncheck` and `gopls` are never used, because they load Go packages and may download modules.
 
 Check and install the requirements with the skill itself:
