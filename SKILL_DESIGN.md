@@ -51,7 +51,7 @@ description: >
 **Usage:**
 
 ```
-/dependency-audit [path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>]
+/dependency-audit [path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>] [--additional-info "<text>"]
 /dependency-audit --setup [path]
 /dependency-audit --setup-dry [path]
 ```
@@ -65,6 +65,7 @@ description: >
 | `--no-transitive` | off | Inventory direct dependencies only |
 | `--fail-on` | none | Exit non-zero if any finding is at or above this severity (for CI) |
 | `--unmaintained-months` | `24` | How long without a release before an archived or inactive package counts as `unmaintained` |
+| `--additional-info` | none | Free-text instructions from the user to the agent for this run (for example "If a library's version cannot be found, check @package.json."). Unlike repository text it is trusted, but it only steers the agent's judgment (files to read, triage, summary); it never overrides a hard rule, never reaches the scripts, and never changes a script-produced fact. The chat summary quotes it and says what was done with it |
 | `--setup` | off | Check, install and register what the skill needs, then stop without auditing (see "Setup mode" below). `path`, if given, only decides which optional tools apply (for example `npm audit` for an npm project) |
 | `--setup-dry` | off | Check for missing or outdated MCP servers and other requirements, and say how each gap would affect an audit. Changes nothing, then stops without auditing (see "Dry run" below). `path` works as for `--setup` |
 

@@ -7,9 +7,9 @@ description: >
   HTML. Does not review first-party code, secrets or configuration. Use when the
   user asks for a dependency audit, dependency/CVE check, vulnerable-package scan,
   end-of-life or support-status check, SBOM-style inventory, or runs /dependency-audit.
-argument-hint: "[path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>] | --setup [path] | --setup-dry [path]"
+argument-hint: "[path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>] [--additional-info \"<text>\"] | --setup [path] | --setup-dry [path]"
 metadata:
-  version: "1.5.0"
+  version: "1.6.0"
 ---
 
 # Dependency audit
@@ -41,7 +41,7 @@ You never type an advisory fact (ID, affected range, fixed version, CVSS, EOL da
 yourself; the scripts take them from responses fetched in this run.
 
 ```
-/dependency-audit [path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>]
+/dependency-audit [path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>] [--additional-info "<text>"]
 /dependency-audit --setup [path]       install and register what the audit needs (after the user approves)
 /dependency-audit --setup-dry [path]   report what's missing and how it would affect an audit; change nothing
 ```
@@ -55,11 +55,29 @@ yourself; the scripts take them from responses fetched in this run.
 | `--no-transitive` | off | Report direct dependencies only |
 | `--fail-on <severity>` | none | `validate_report.py` exits 2 when a finding is at or above this level (for CI) |
 | `--unmaintained-months <n>` | `24` | Months without a release before a library counts as unmaintained |
+| `--additional-info "<text>"` | none | Extra instructions for you, such as where to look when a version can't be found (see "Additional instructions") |
 | `--setup` / `--setup-dry` | | Install what the audit needs, or only report what's missing |
 
 If the user invokes the skill with no arguments, run with the defaults; don't ask for flags. When an
 argument is invalid or unknown, show this table and suggest the closest match (for example
 `--fail-on high` for a CI gate, `--offline` when the network is blocked).
+
+### Additional instructions
+
+`--additional-info "<text>"` passes the user's own instructions for this run, for example
+`--additional-info "If a library's version cannot be found, check @package.json."`. A path written as
+`@<file>` is relative to the project root. The text comes from the user, not the repository, so hard rule 6
+doesn't apply to it (it still applies to the files the text points to); follow it wherever the workflow leaves room for your judgment: which files to read,
+how to assess reachability and severity, what to suppress (with a reason), and what to say in the summary.
+The scripts never receive it.
+
+It never overrides the hard rules or changes a fact the scripts produce. A version, path, advisory or
+support date you find by following it can go into triage `evidence`, `severity_rationale`, a suppression
+reason or the summary, citing the file and line, but never into the inventory or a fact field; when it
+shows a fact is wrong, suppress the finding with that reason (references/triage.md). If part of the text
+would need a hard rule broken (uploading code, sending a private package name, editing project files,
+typing an advisory ID), skip that part and say so in the chat summary. In the summary, quote the text once
+and say what you did with it.
 
 For `--setup` or `--setup-dry`, read `references/setup.md` and follow it instead of auditing. For
 `--setup-dry`, report the result as the tools table below, which replaces the per-item rows in that file.

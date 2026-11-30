@@ -125,7 +125,7 @@ Copy (or symlink) the `dependency-audit/` folder into your agent's skills direct
 ## Usage
 
 ```
-/dependency-audit [path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>]
+/dependency-audit [path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>] [--additional-info "<text>"]
 ```
 
 | Argument | Default | Effect |
@@ -137,6 +137,7 @@ Copy (or symlink) the `dependency-audit/` folder into your agent's skills direct
 | `--no-transitive` | off | Report direct dependencies only |
 | `--fail-on <severity>` | none | `validate_report.py` exits 2 when a finding is at or above this level (for CI) |
 | `--unmaintained-months <n>` | `24` | Months without a release before a library counts as unmaintained |
+| `--additional-info "<text>"` | none | Extra instructions for the agent, for example `"If a library's version cannot be found, check @package.json."`. They guide its judgment (which files to read, triage, the summary) but never override the hard rules or change the facts the scripts produce |
 
 Outputs, in `--out`:
 
