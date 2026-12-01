@@ -856,7 +856,7 @@ DEFAULT_EXCLUDED_DIRS = ["node_modules", "vendor", ".venv", "venv", "dist", "bui
                          "__pycache__", ".next", ".nuxt", ".svelte-kit", ".turbo", "coverage", ".gradle",
                          ".idea", ".vs", "bin", "obj", ".tox", ".nox", ".mypy_cache", ".pytest_cache",
                          ".ruff_cache", "bower_components", "Pods", ".dart_tool", ".terraform", "site-packages",
-                         ".cache", ".yarn", ".pnpm-store", "dependency-audit-out"]
+                         ".cache", ".yarn", ".pnpm-store", "out", "dependency-audit-out"]
 PACKAGE_MANAGER_VENDOR_SIBLINGS = ("composer.json", "Gemfile", "go.mod")
 # <static root>/<lib dir> (wwwroot/lib, static/plugins, public/libs ...) holds copied client-side
 # libraries, like a plain vendor/ directory: read for vendored JS/CSS only.

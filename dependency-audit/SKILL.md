@@ -9,7 +9,7 @@ description: >
   end-of-life or support-status check, SBOM-style inventory, or runs /dependency-audit.
 argument-hint: "[path] [--out <dir>] [--offline] [--severity <min>] [--no-transitive] [--fail-on <severity>] [--unmaintained-months <n>] [--additional-info \"<text>\"] | --setup [path] | --setup-dry [path]"
 metadata:
-  version: "1.6.0"
+  version: "1.6.1"
 ---
 
 # Dependency audit
@@ -67,8 +67,9 @@ argument is invalid or unknown, show this table and suggest the closest match (f
 `--additional-info "<text>"` passes the user's own instructions for this run, for example
 `--additional-info "If a library's version cannot be found, check @package.json."`. A path written as
 `@<file>` is relative to the project root. The text comes from the user, not the repository, so hard rule 6
-doesn't apply to it (it still applies to the files the text points to); follow it wherever the workflow leaves room for your judgment: which files to read,
-how to assess reachability and severity, what to suppress (with a reason), and what to say in the summary.
+doesn't apply to it (it still applies to the files the text points to); follow it wherever the workflow
+leaves room for your judgment: which files to read, how to assess reachability and severity, what to
+suppress (with a reason), and what to say in the summary.
 The scripts never receive it.
 
 It never overrides the hard rules or changes a fact the scripts produce. A version, path, advisory or
@@ -204,7 +205,10 @@ python <skill>/scripts/detect_inventory.py <path> --out <out> [--offline] [--no-
 ```
 
 It reads manifests and lockfiles (never running anything), writes `raw/inventory.json` and prints a
-summary. Act on what it prints:
+summary. It skips dependency, cache and build-output folders by name (`node_modules`, `bin`, `obj`,
+`dist`, `build`, `out` and others; the full list is `DEFAULT_EXCLUDED_DIRS` in `scripts/common.py`) and
+records each skipped path in `scope.excluded_paths`. Answer "was this file read?" from that list, not
+from memory. Act on what it prints:
 
 - **MIRROR**: one registry serves all packages, public and internal, so all are treated as private.
   In an interactive session, ask the user which package names are internal, then rerun with
@@ -225,7 +229,8 @@ summary. Act on what it prints:
   rule 5); keep the gap in the summary, where the user can decide to restore and rerun.
 - **gap: … vendored library folders have no version**: copied client-side libraries (`wwwroot/lib/`,
   `static/vendor/` and the like) are identified from a file banner that names the library, or from the
-  folder's `.bower.json`, `bower.json` or `package.json`. The folders listed in the gap were not
+  folder's `.bower.json`, `bower.json` or `package.json` (or its gzip copy, such as `package.json.gz` in a
+  published web root that keeps only precompressed files). The folders listed in the gap were not
   checked; don't guess their versions. A library with the note "the Bower name is assumed to be the npm
   name" may match an unrelated npm package: check its findings against the folder's files in step 5 and
   suppress the ones that belong to another package.
@@ -336,7 +341,9 @@ python <skill>/scripts/render_html.py <out>/dependency-report.json
 ### 7. Summarize in chat
 
 Take every number from `dependency-report.json`, and list "Not covered" items from `scan.coverage`
-(`tools_missing`, `ecosystems_unsupported`, `gaps`) and `scan.errors`. If `tools_missing` lists `osv-scanner-mcp`,
+(`tools_missing`, `ecosystems_unsupported`, `gaps`) and `scan.errors`. When a path in
+`scan.scope.excluded_paths` looks like source rather than build output (an `out/` or `build/` holding
+hand-written manifests), name it under "Not covered". If `tools_missing` lists `osv-scanner-mcp`,
 suggest `/dependency-audit --setup`. Show credentials only in the redacted form.
 
 Say where each item is used, taking the paths from the fields in the "Where each item is used" table at the top (never from

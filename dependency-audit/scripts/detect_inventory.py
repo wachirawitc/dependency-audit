@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import configparser
 import fnmatch
+import gzip
 import hashlib
 import os
 import re
@@ -3039,12 +3040,20 @@ class Inventory:
                     continue
                 if len(inner) > 1:
                     folder = "%s/%s" % (vendor_root, inner[0])
-                if folder and len(inner) == 2 and name in VENDORED_METADATA:
-                    prio = VENDORED_METADATA.index(name)
+                # A published web root (dotnet publish, a static-site build) may keep the metadata only
+                # precompressed, as package.json.gz beside package.json.br: the gzip copy is read instead.
+                meta_name = name[:-3] if name.endswith(".gz") else name
+                if folder and len(inner) == 2 and meta_name in VENDORED_METADATA:
+                    prio = VENDORED_METADATA.index(meta_name) * 2 + (meta_name != name)
                     if folder not in metadata or prio < metadata[folder][0]:
                         try:
-                            meta = C.load_jsonc(self.read(rel, limit=200_000))
-                        except (OSError, ValueError):
+                            if meta_name == name:
+                                text = self.read(rel, limit=200_000)
+                            else:
+                                with gzip.open(self.root / rel, "rb") as fh:
+                                    text = fh.read(200_000).decode("utf-8-sig", errors="replace")
+                            meta = C.load_jsonc(text)
+                        except (OSError, EOFError, ValueError, gzip.BadGzipFile):
                             meta = None
                         if isinstance(meta, dict) and not meta.get("private") and isinstance(meta.get("name"), str) \
                                 and re.fullmatch(r"\d+\.\d+(?:\.\d+)?(?:[-+][\w.\-+]+)?", str(meta.get("version") or "")):
@@ -3128,7 +3137,7 @@ class Inventory:
             # a library split over many files (jquery-ui/ui/*.js, themes) needs a few as evidence, not all
             rest = sorted(rest, key=lambda r: r.count("/"))[:6]
             note = None
-            if all(r in from_metadata for r in rest) and not rest[0].endswith("/package.json"):
+            if all(r in from_metadata for r in rest) and not rest[0].endswith(("/package.json", "/package.json.gz")):
                 note = "Identified from %s; the Bower name is assumed to be the npm name" % rest[0].rsplit("/", 1)[-1]
             entry = self.add_lib(ecosystem="npm", name=pkg, version=ver, confidence="exact", direct=True, scope="runtime",
                                  manifest=rest[0], workspace="(vendored)", vendored=True, lookup_note=note)
